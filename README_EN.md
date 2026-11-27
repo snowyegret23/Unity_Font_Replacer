@@ -38,6 +38,15 @@ unity_font_replacer_en.exe
 
 ---
 
+## Asset diagnostics
+
+```powershell
+unity_font_replacer_en.exe diag --file "C:/path/to/sharedassets0.assets"
+unity_font_replacer_en.exe diag --file "C:/path/to/fonts.bundle" --json
+```
+
+Lists bundle entries, serialized asset object counts and Unity class IDs, TypeTree presence, and external reference names. It does not modify the input or extract object payloads such as fonts or textures. Use `--json` for machine-readable results. From source, replace the executable with `python unity_font_replacer_en.py`.
+
 ## Font Replacement (unity_font_replacer_en.exe)
 
 ### Basic Usage

@@ -38,6 +38,15 @@ unity_font_replacer_ko.exe
 
 ---
 
+## 에셋 진단
+
+```powershell
+unity_font_replacer_ko.exe diag --file "C:/path/to/sharedassets0.assets"
+unity_font_replacer_ko.exe diag --file "C:/path/to/fonts.bundle" --json
+```
+
+번들 안의 파일, 직렬화 에셋의 타입별 오브젝트 수와 클래스 ID, TypeTree 존재 여부와 외부 참조 이름을 출력합니다. 원본을 수정하거나 폰트, 텍스처 같은 오브젝트 데이터를 추출하지 않습니다. `--json`을 붙이면 같은 정보를 스크립트에서 읽을 수 있습니다. 소스에서 실행하려면 EXE 대신 `python unity_font_replacer_ko.py`를 사용합니다.
+
 ## 폰트 교체 (unity_font_replacer_ko.exe)
 
 ### 기본 사용법

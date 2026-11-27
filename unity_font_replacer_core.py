@@ -10171,12 +10171,18 @@ def main_cli(lang: Language = "ko") -> None:
     """KR: 언어별 공통 CLI 진입점입니다.
     EN: Common CLI entry point per language.
     """
+    if sys.argv[1:2] == ["diag"]:
+        from asset_diagnostics import run_diagnostic
+
+        raise SystemExit(run_diagnostic(sys.argv[2:], lang))
+
     is_ko = lang == "ko"
 
     if is_ko:
         description = "Unity 게임의 폰트를 한글 폰트로 교체합니다."
         epilog = """
 예시:
+  %(prog)s diag --file "C:/path/to/sharedassets0.assets"
   %(prog)s --gamepath "C:/path/to/game" --parse
   %(prog)s --gamepath "C:/path/to/game" --preview-export
   %(prog)s --gamepath "C:/path/to/game" --mulmaru
@@ -10232,6 +10238,7 @@ def main_cli(lang: Language = "ko") -> None:
         description = "Replace Unity game fonts with Korean fonts."
         epilog = """
 Examples:
+  %(prog)s diag --file "C:/path/to/sharedassets0.assets"
   %(prog)s --gamepath "C:/path/to/game" --parse
   %(prog)s --gamepath "C:/path/to/game" --preview-export
   %(prog)s --gamepath "C:/path/to/game" --mulmaru
