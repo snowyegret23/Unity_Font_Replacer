@@ -405,12 +405,12 @@ EXE 대신 Python 소스로 실행하려면:
 ### 요구 사항
 
 - Python 3.12 권장
-- 패키지: `UnityPy 1.25.3 커스텀 포크`, `TypeTreeGeneratorAPI`, `Pillow`, `fontTools`, `numpy`, `scipy`, `psutil`
+- 패키지: `UnityPy 1.25.4 커스텀 포크`, `TypeTreeGeneratorAPI`, `Pillow`, `fontTools`, `numpy`, `scipy`, `psutil`
 - Windows에서 아래 Git 소스를 설치하려면 C++ 컴파일러와 Windows SDK가 포함된 [Microsoft C++ Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/)가 필요합니다. 배포 EXE만 사용하는 경우에는 필요하지 않습니다.
 
 ```bash
 pip install TypeTreeGeneratorAPI Pillow fonttools numpy scipy psutil
-pip install --upgrade git+https://github.com/snowyegret23/UnityPy.git@bccc488474556a5aab30121d7a6c7500c54a80c7
+pip install --upgrade git+https://github.com/snowyegret23/UnityPy.git@347fd78def02ad8a45393638c8b2a7a4cbbad121
 ```
 
 이 저장소와 `UnityPy` 저장소가 같은 상위 폴더에 있으면 소스 실행 시 sibling

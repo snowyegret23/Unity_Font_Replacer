@@ -1562,7 +1562,7 @@ class TmpAndMemoryRegressionTests(unittest.TestCase):
         )
         with (
             patch.object(core, "_safe_parse_as_object", return_value=SimpleNamespace(m_FontData=b"same")),
-            patch.object(core, "load_font_assets", return_value={"ttf_data": b"same"}),
+            patch.object(core, "load_ttf_font_bytes", return_value=b"same"),
         ):
             self.assertEqual(core._changed_ttf_replacements(
                 SimpleNamespace(objects=[font]), "Fonts.assets",

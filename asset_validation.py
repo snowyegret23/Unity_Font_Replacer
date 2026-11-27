@@ -1,9 +1,10 @@
 import os
 import re
 import struct
+from collections import OrderedDict
 from importlib import import_module
 from types import SimpleNamespace
-from typing import Any, cast
+from typing import Any, BinaryIO, cast
 
 from unitypy_runtime import UnityPy
 
@@ -14,6 +15,8 @@ SerializedType = import_module("UnityPy.files.SerializedFile").SerializedType
 JsonDict = dict[str, Any]
 
 _STRUCTURAL_VALIDATE_MAX_METADATA_BYTES = 64 * 1024 * 1024
+_BLOCK_CACHE_MAX_BYTES = 8 * 1024 * 1024
+_BLOCK_CACHE_MAX_ENTRIES = 4
 
 
 def _align_value(value: int, alignment: int = 16) -> int:
@@ -63,14 +66,17 @@ def _read_unityfs_structure(bundle_path: str) -> tuple[JsonDict | None, str | No
                 handle.seek(_align_value(handle.tell(), 16), os.SEEK_SET)
 
             blocks_info_start = handle.tell()
-            file_length = os.path.getsize(bundle_path)
+            file_length = os.fstat(handle.fileno()).st_size
+            if compressed_size > file_length - blocks_info_start:
+                return None, "truncated block information"
             if data_flags & 0x80:
-                handle.seek(file_length - compressed_size, os.SEEK_SET)
-                compressed_blocks_info = handle.read(compressed_size)
+                data_limit = file_length - compressed_size
+                handle.seek(data_limit, os.SEEK_SET)
                 data_start = blocks_info_start
             else:
-                compressed_blocks_info = handle.read(compressed_size)
+                data_limit = file_length
                 data_start = blocks_info_start + compressed_size
+            compressed_blocks_info = handle.read(compressed_size)
 
             compression_flag = CompressionFlags(data_flags & 0x3F)
             blocks_info_bytes = cast(
@@ -80,12 +86,21 @@ def _read_unityfs_structure(bundle_path: str) -> tuple[JsonDict | None, str | No
                     uncompressed_size,
                 ),
             )
+            if len(blocks_info_bytes) != uncompressed_size:
+                return None, "block information size mismatch"
             if data_flags & 0x200:
                 data_start = _align_value(data_start, 16)
+            if data_start > data_limit:
+                return None, "bundle data starts outside its bounds"
 
             blocks_reader = UnityPy.streams.EndianBinaryReader(blocks_info_bytes)
             blocks_reader.read_bytes(16)
             block_count = blocks_reader.read_int()
+            block_record_size = 18 if version >= 9 else 10
+            if block_count < 0 or block_count * block_record_size + 24 > len(
+                blocks_info_bytes
+            ):
+                return None, "invalid block information count"
             blocks: list[JsonDict] = []
             compressed_offset = 0
             uncompressed_offset = 0
@@ -93,6 +108,12 @@ def _read_unityfs_structure(bundle_path: str) -> tuple[JsonDict | None, str | No
                 block_uncompressed = int(blocks_reader.read_u_int())
                 block_compressed = int(blocks_reader.read_u_int())
                 block_flags = int(blocks_reader.read_u_short())
+                if version >= 9:
+                    # v9 stores each compressed block's offset relative to the
+                    # payload start, including any padding before that block.
+                    compressed_offset = int(blocks_reader.read_u_long())
+                if data_start + compressed_offset + block_compressed > data_limit:
+                    return None, "compressed block extends outside bundle data"
                 blocks.append(
                     {
                         "compressed_offset": compressed_offset,
@@ -106,6 +127,12 @@ def _read_unityfs_structure(bundle_path: str) -> tuple[JsonDict | None, str | No
                 uncompressed_offset += block_uncompressed
 
             directory_count = blocks_reader.read_int()
+            if (
+                directory_count < 0
+                or directory_count * 21
+                > len(blocks_info_bytes) - blocks_reader.Position
+            ):
+                return None, "invalid directory information count"
             directory_infos: list[JsonDict] = []
             for _ in range(directory_count):
                 directory_infos.append(
@@ -136,49 +163,84 @@ def _read_unityfs_structure(bundle_path: str) -> tuple[JsonDict | None, str | No
         return None, f"{type(exc).__name__}: {exc}"
 
 
-def _read_unityfs_range(
-    bundle_path: str,
-    structure: JsonDict,
-    offset: int,
-    size: int,
-) -> bytes:
-    blocks = cast(list[JsonDict], structure.get("blocks") or [])
-    data_start = int(structure.get("data_start") or 0)
-    range_start = int(offset)
-    range_end = range_start + int(size)
-    out = bytearray()
-    with open(bundle_path, "rb") as handle:
-        for block in blocks:
-            block_start = int(block["uncompressed_offset"])
-            block_end = block_start + int(block["uncompressed_size"])
-            if block_end <= range_start or block_start >= range_end:
-                continue
-            compression_flag = CompressionFlags(int(block["flags"]) & 0x3F)
-            local_start = max(range_start, block_start) - block_start
-            local_end = min(range_end, block_end) - block_start
-            slice_len = local_end - local_start
-            if slice_len <= 0:
-                continue
-            if compression_flag == CompressionFlags.NONE:
-                handle.seek(
-                    data_start + int(block["compressed_offset"]) + local_start,
-                    os.SEEK_SET,
-                )
-                out.extend(handle.read(slice_len))
-            else:
-                handle.seek(data_start + int(block["compressed_offset"]), os.SEEK_SET)
-                compressed_payload = handle.read(int(block["compressed_size"]))
-                decompressed_payload = cast(
-                    bytes,
-                    CompressionHelper.DECOMPRESSION_MAP[compression_flag](
-                        compressed_payload,
-                        int(block["uncompressed_size"]),
-                    ),
-                )
-                out.extend(decompressed_payload[local_start:local_end])
-            if len(out) >= size:
+class _UnityFSRangeReader:
+    """Read logical bundle ranges with a small validation-local LRU cache."""
+
+    def __init__(self, handle: BinaryIO, structure: JsonDict) -> None:
+        self.handle = handle
+        self.data_start = int(structure["data_start"])
+        self.blocks = cast(list[JsonDict], structure["blocks"])
+        self.cache: OrderedDict[int, bytes] = OrderedDict()
+        self.cache_bytes = 0
+
+    def _read_exact(self, offset: int, size: int) -> bytes:
+        self.handle.seek(offset)
+        data = self.handle.read(size)
+        if len(data) != size:
+            raise ValueError("truncated bundle block")
+        return data
+
+    def _decompressed(
+        self, index: int, block: JsonDict, flag: CompressionFlags
+    ) -> bytes:
+        if index in self.cache:
+            self.cache.move_to_end(index)
+            return self.cache[index]
+        compressed = self._read_exact(
+            self.data_start + block["compressed_offset"], block["compressed_size"]
+        )
+        data = cast(
+            bytes,
+            CompressionHelper.DECOMPRESSION_MAP[flag](
+                compressed, block["uncompressed_size"]
+            ),
+        )
+        if len(data) != block["uncompressed_size"]:
+            raise ValueError("bundle block uncompressed size mismatch")
+        if len(data) <= _BLOCK_CACHE_MAX_BYTES:
+            while self.cache and (
+                len(self.cache) >= _BLOCK_CACHE_MAX_ENTRIES
+                or self.cache_bytes + len(data) > _BLOCK_CACHE_MAX_BYTES
+            ):
+                _, evicted = self.cache.popitem(last=False)
+                self.cache_bytes -= len(evicted)
+            self.cache[index] = data
+            self.cache_bytes += len(data)
+        return data
+
+    def read(self, offset: int, size: int) -> bytes:
+        out = bytearray()
+        range_end = offset + size
+        for index, block in enumerate(self.blocks):
+            block_start = block["uncompressed_offset"]
+            block_end = block_start + block["uncompressed_size"]
+            if block_start >= range_end:
                 break
-    return bytes(out[:size])
+            if block_end <= offset:
+                continue
+            local_start = max(offset, block_start) - block_start
+            local_end = min(range_end, block_end) - block_start
+            if local_end <= local_start:
+                continue
+            flag = CompressionFlags(block["flags"] & 0x3F)
+            if flag == CompressionFlags.NONE:
+                if local_end > block["compressed_size"]:
+                    raise ValueError("uncompressed bundle block is too short")
+                out.extend(
+                    self._read_exact(
+                        self.data_start + block["compressed_offset"] + local_start,
+                        local_end - local_start,
+                    )
+                )
+            else:
+                out.extend(
+                    memoryview(self._decompressed(index, block, flag))[
+                        local_start:local_end
+                    ]
+                )
+        if len(out) != size:
+            raise ValueError("bundle range is incomplete")
+        return bytes(out)
 
 
 def _parse_serialized_header_info(
@@ -221,11 +283,6 @@ def _parse_serialized_header_info(
         },
         None,
     )
-
-
-def _is_probable_serialized_entry(header_bytes: bytes, entry_size: int) -> bool:
-    info, _ = _parse_serialized_header_info(header_bytes, entry_size)
-    return info is not None
 
 
 def _parse_serialized_metadata_summary(
@@ -296,21 +353,34 @@ def _structural_validate_unityfs_bundle(
     if structure is None:
         return False, reason
 
+    try:
+        with open(bundle_path, "rb") as handle:
+            return _validate_unityfs_entries(
+                _UnityFSRangeReader(handle, structure), structure, inner_names
+            )
+    except Exception as exc:
+        return False, f"{type(exc).__name__}: {exc}"
+
+
+def _validate_unityfs_entries(
+    reader: _UnityFSRangeReader,
+    structure: JsonDict,
+    inner_names: list[str] | None,
+) -> tuple[bool, str | None]:
     directory_infos = cast(list[JsonDict], structure.get("directory_infos") or [])
     if not directory_infos:
         return False, "bundle has no directory infos"
 
     bundle_data_size = int(structure.get("bundle_data_size") or 0)
-    selected_paths = {
-        str(name) for name in (inner_names or []) if str(name).strip()
-    }
+    selected_paths = {str(name) for name in (inner_names or []) if str(name).strip()}
     selected_entries = [
         entry
         for entry in directory_infos
         if not selected_paths or str(entry.get("path")) in selected_paths
     ]
-    if selected_paths and not selected_entries:
-        return False, f"validation targets not found: {sorted(selected_paths)}"
+    missing = selected_paths - {str(entry.get("path")) for entry in selected_entries}
+    if missing:
+        return False, f"validation targets not found: {sorted(missing)}"
 
     validated_serialized = 0
     for entry in selected_entries:
@@ -322,20 +392,10 @@ def _structural_validate_unityfs_bundle(
         if entry_offset < 0 or entry_offset + entry_size > bundle_data_size:
             return False, f"entry range exceeds bundle data: {entry_name}"
 
-        header_sample = _read_unityfs_range(
-            bundle_path,
-            structure,
-            entry_offset,
-            min(entry_size, 64),
-        )
-        if not _is_probable_serialized_entry(header_sample, entry_size):
-            continue
-
-        header_info, header_reason = _parse_serialized_header_info(
-            header_sample, entry_size
-        )
+        header_sample = reader.read(entry_offset, min(entry_size, 64))
+        header_info, _ = _parse_serialized_header_info(header_sample, entry_size)
         if header_info is None:
-            return False, f"{entry_name}: {header_reason}"
+            continue
 
         metadata_span = int(header_info["data_offset"])
         if metadata_span > _STRUCTURAL_VALIDATE_MAX_METADATA_BYTES:
@@ -344,12 +404,12 @@ def _structural_validate_unityfs_bundle(
                 f"{entry_name}: metadata span too large ({metadata_span} bytes)",
             )
 
-        metadata_bytes = _read_unityfs_range(
-            bundle_path,
-            structure,
-            entry_offset,
-            metadata_span,
-        )
+        # Reuse the bytes already fetched for the header.
+        metadata_bytes = header_sample[:metadata_span]
+        if len(metadata_bytes) < metadata_span:
+            metadata_bytes += reader.read(
+                entry_offset + len(metadata_bytes), metadata_span - len(metadata_bytes)
+            )
         metadata_summary, metadata_reason = _parse_serialized_metadata_summary(
             metadata_bytes,
             entry_size,

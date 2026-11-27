@@ -405,12 +405,12 @@ If you prefer Python scripts instead of EXEs:
 ### Requirements
 
 - Python 3.12 recommended
-- Packages: `custom UnityPy 1.25.3 fork`, `TypeTreeGeneratorAPI`, `Pillow`, `fontTools`, `numpy`, `scipy`, `psutil`
+- Packages: `custom UnityPy 1.25.4 fork`, `TypeTreeGeneratorAPI`, `Pillow`, `fontTools`, `numpy`, `scipy`, `psutil`
 - Installing the Git source below on Windows requires [Microsoft C++ Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/) with the C++ compiler and Windows SDK. These are not required to run the distributed EXEs.
 
 ```bash
 pip install TypeTreeGeneratorAPI Pillow fonttools numpy scipy psutil
-pip install --upgrade git+https://github.com/snowyegret23/UnityPy.git@bccc488474556a5aab30121d7a6c7500c54a80c7
+pip install --upgrade git+https://github.com/snowyegret23/UnityPy.git@347fd78def02ad8a45393638c8b2a7a4cbbad121
 ```
 
 When this repository and `UnityPy` share the same parent directory, source runs

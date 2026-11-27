@@ -3199,7 +3199,7 @@ def _changed_ttf_replacements(
         replacement = replacement_lookup.get(key)
         if not replacement:
             continue
-        font_data = load_font_assets(replacement, generate_sdf=False).get("ttf_data")
+        font_data = load_ttf_font_bytes(replacement)
         if font_data and bytes(_safe_parse_as_object(obj).m_FontData) != font_data:
             changed[key] = replacement
     return changed
@@ -5955,12 +5955,53 @@ def _resolve_ttf_source_path(source: str, script_dir: str | None = None) -> str 
     if script_dir is None:
         script_dir = get_script_dir()
     for candidate in _candidate_font_file_paths(source, script_dir):
-        if not os.path.exists(candidate):
+        if not os.path.isfile(candidate):
             continue
         if os.path.splitext(candidate)[1].lower() not in {".ttf", ".otf"}:
             continue
         return os.path.abspath(candidate)
     return None
+
+
+def _find_bundled_ttf_path(names: Iterable[str], asset_roots: Iterable[str]) -> str | None:
+    for name in names:
+        for extension in (".ttf", ".otf"):
+            for root in asset_roots:
+                path = os.path.join(root, f"{name}{extension}")
+                if os.path.isfile(path):
+                    return path
+    return None
+
+
+@lru_cache(maxsize=2)
+def _read_font_bytes_cached(path: str, mtime_ns: int, size: int) -> bytes:
+    with open(path, "rb") as stream:
+        return stream.read()
+
+
+def _read_font_bytes(path: str | None) -> bytes | None:
+    if not path:
+        return None
+    try:
+        path = os.path.realpath(path)
+        stat = os.stat(path)
+        return _read_font_bytes_cached(path, stat.st_mtime_ns, stat.st_size)
+    except OSError:
+        return None
+
+
+def load_ttf_font_bytes(font_name: str) -> bytes | None:
+    """Load only the font binary. Explicit filenames take priority over presets."""
+    script_dir = get_script_dir()
+    source = strip_wrapping_quotes_repeated(str(font_name))
+    if os.path.splitext(source)[1].lower() in {".ttf", ".otf"}:
+        explicit = _resolve_ttf_source_path(source, script_dir)
+        if explicit is not None:
+            return _read_font_bytes(explicit)
+    names, _ = _build_font_asset_name_candidates(normalize_font_name(source))
+    roots = _iter_kr_asset_roots(os.path.join(script_dir, "KR_ASSETS"))
+    bundled = _find_bundled_ttf_path(names, roots)
+    return _read_font_bytes(bundled or _resolve_ttf_source_path(source, script_dir))
 
 
 def _fallback_font_display_name(fallback_name: str) -> str:
@@ -6333,19 +6374,7 @@ def _load_font_assets_cached(
         bool(prefer_raster),
     )
 
-    ttf_data = None
-    for font_name in font_name_candidates:
-        for ext in (".ttf", ".otf"):
-            for asset_root in asset_roots:
-                font_path = os.path.join(asset_root, f"{font_name}{ext}")
-                if os.path.exists(font_path):
-                    with open(font_path, "rb") as f:
-                        ttf_data = f.read()
-                    break
-            if ttf_data is not None:
-                break
-        if ttf_data is not None:
-            break
+    ttf_data = _read_font_bytes(_find_bundled_ttf_path(font_name_candidates, asset_roots))
 
     sdf_data = None
     sdf_data_normalized = None
@@ -6476,13 +6505,11 @@ def load_font_assets(
         ttf_path is not None
         and os.path.splitext(source)[1].lower() in {".ttf", ".otf"}
     )
-    ttf_data = cached_assets["ttf_data"]
-    if ttf_data is None and ttf_path:
-        try:
-            with open(ttf_path, "rb") as f:
-                ttf_data = f.read()
-        except Exception:
-            ttf_data = None
+    ttf_data = (
+        _read_font_bytes(ttf_path)
+        if explicit_ttf_source
+        else cached_assets["ttf_data"] or _read_font_bytes(ttf_path)
+    )
 
     generated_assets: JsonDict = {}
     if (
@@ -7559,8 +7586,8 @@ def replace_fonts_in_file(
             )
 
             if replacement_font:
-                assets = load_font_assets(replacement_font, generate_sdf=False)
-                if assets["ttf_data"]:
+                ttf_data = load_ttf_font_bytes(replacement_font)
+                if ttf_data:
                     font = _safe_parse_as_object(obj)
                     _raw_font_data = getattr(font, "m_FontData", b"")
                     current_ttf_data = _raw_font_data if isinstance(_raw_font_data, bytes) else bytes(_raw_font_data)
@@ -7575,7 +7602,7 @@ def replace_fonts_in_file(
                     }
                     metadata = apply_ttf_metadata_to_font(
                         font,
-                        assets["ttf_data"],
+                        ttf_data,
                         fallback_name=replacement_font,
                     )
                     metadata_after = {
@@ -7583,7 +7610,7 @@ def replace_fonts_in_file(
                         for attr in metadata_before
                     }
                     metadata_changed = metadata_before != metadata_after
-                    same_font_data = current_ttf_data == assets["ttf_data"]
+                    same_font_data = current_ttf_data == ttf_data
                     if same_font_data and not metadata_changed:
                         satisfied_ttf_targets.add((str(assets_name), int(font_pathid)))
                         _log_debug(
@@ -7622,10 +7649,10 @@ def replace_fonts_in_file(
                     _log_debug(
                         f"[replace_ttf] file={fn_without_path} assets={assets_name} path_id={font_pathid} "
                         f"name={font.m_Name} target={replacement_font} "
-                        f"old_size={len(current_ttf_data)} new_size={len(assets['ttf_data'])}"
+                        f"old_size={len(current_ttf_data)} new_size={len(ttf_data)}"
                     )
                     if not same_font_data:
-                        font.m_FontData = assets["ttf_data"]
+                        font.m_FontData = ttf_data
                     _log_debug(
                         f"[replace_ttf] metadata path_id={font_pathid} "
                         f"font_names={metadata.get('font_names')} "

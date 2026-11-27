@@ -1312,8 +1312,8 @@ class SaveRegressionTests(unittest.TestCase):
                 patch.object(core, "_safe_parse_as_object", return_value=FakeFont()),
                 patch.object(
                     core,
-                    "load_font_assets",
-                    return_value={"ttf_data": b"new-font"},
+                    "load_ttf_font_bytes",
+                    return_value=b"new-font",
                 ),
                 patch.object(
                     core,
