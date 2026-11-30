@@ -110,18 +110,17 @@ jobs:
           copy dist\unity_font_replacer_ko.exe release\
           copy dist\export_fonts_ko.exe release\
           Copy-Item -LiteralPath KR_ASSETS, Il2CppDumper -Destination release -Recurse
-          copy README.md release\
+          Copy-Item -LiteralPath README.md, README_ko.md, LICENSE -Destination release
           if (Test-Path CharList_3911.txt) { copy CharList_3911.txt release\ }
           mkdir release_en
           copy dist\unity_font_replacer_en.exe release_en\
           copy dist\export_fonts_en.exe release_en\
           Copy-Item -LiteralPath KR_ASSETS, Il2CppDumper -Destination release_en -Recurse
-          copy README_EN.md release_en\
+          Copy-Item -LiteralPath README.md, README_ko.md, LICENSE -Destination release_en
           if (Test-Path CharList_3911.txt) { copy CharList_3911.txt release_en\ }
           mkdir release_make_sdf
           copy dist\make_sdf.exe release_make_sdf\
-          copy README.md release_make_sdf\
-          copy README_EN.md release_make_sdf\
+          Copy-Item -LiteralPath README.md, README_ko.md, LICENSE -Destination release_make_sdf
           if (Test-Path CharList_3911.txt) { copy CharList_3911.txt release_make_sdf\ }
 
       - name: Create ZIP archive
