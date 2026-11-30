@@ -119,17 +119,22 @@ copy dist\unity_font_replacer_ko.exe release\ >nul
 copy dist\export_fonts_ko.exe release\ >nul
 xcopy KR_ASSETS release\KR_ASSETS\ /E /I >nul
 xcopy Il2CppDumper release\Il2CppDumper\ /E /I >nul
-copy README.md release\ >nul
+copy /Y README.md release\ >nul
+copy /Y README_ko.md release\ >nul
+copy /Y LICENSE release\ >nul
 if exist CharList_3911.txt copy CharList_3911.txt release\ >nul
 copy dist\unity_font_replacer_en.exe release_en\ >nul
 copy dist\export_fonts_en.exe release_en\ >nul
 xcopy KR_ASSETS release_en\KR_ASSETS\ /E /I >nul
 xcopy Il2CppDumper release_en\Il2CppDumper\ /E /I >nul
-copy README_EN.md release_en\ >nul
+copy /Y README.md release_en\ >nul
+copy /Y README_ko.md release_en\ >nul
+copy /Y LICENSE release_en\ >nul
 if exist CharList_3911.txt copy CharList_3911.txt release_en\ >nul
 copy dist\make_sdf.exe release_make_sdf\ >nul
-copy README.md release_make_sdf\ >nul
-copy README_EN.md release_make_sdf\ >nul
+copy /Y README.md release_make_sdf\ >nul
+copy /Y README_ko.md release_make_sdf\ >nul
+copy /Y LICENSE release_make_sdf\ >nul
 if exist CharList_3911.txt copy CharList_3911.txt release_make_sdf\ >nul
 
 echo Build complete. Output in release\, release_en\, release_make_sdf\, and dist\
